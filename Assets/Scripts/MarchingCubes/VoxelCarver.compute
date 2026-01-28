@@ -1,0 +1,31 @@
+#pragma kernel Carve
+#pragma kernel Sample
+
+RWStructuredBuffer<float> Voxels;
+uint3 Dims;
+
+float3 DrillPos; // 0 to 1 range
+float DrillRadius;
+float DrillStrength;
+
+[numthreads(8, 8, 8)]
+void Carve(uint3 id : SV_DispatchThreadID)
+{
+    if (any(id >= Dims))
+        return;
+
+    uint index = id.x + (id.y * Dims.x) + (id.z * Dims.x * Dims.y);
+    float3 currentPos = (float3) id / (float3) Dims;
+    float dist = distance(currentPos, DrillPos);
+
+    if (dist < DrillRadius)
+    {
+        // We need to move the value from Positive (Solid) 
+        // toward Negative (Air).
+        float falloff = 1.0 - (dist / DrillRadius);
+        
+        // Subtract from the density. 
+        // If it's 0.5 (Solid), subtracting 1.0 makes it -0.5 (Air).
+        Voxels[index] -= falloff * DrillStrength;
+    }
+}
