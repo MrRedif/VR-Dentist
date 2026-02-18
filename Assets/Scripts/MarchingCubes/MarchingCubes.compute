@@ -4,6 +4,7 @@
 // Workaround for the absence of sizeof operator in HLSL
 #define SIZEOF_UINT 4
 #define SIZEOF_FLOAT3 12
+#define SIZEOF_FLOAT4 16
 
 // Parameters
 uint3 Dims;
@@ -33,11 +34,29 @@ uint EdgeIndexFromTriangleTable(uint2 data, uint index)
 // Input voxels
 //
 
-StructuredBuffer<float> Voxels;
+struct VoxelData
+{
+    float distance;
+    int materialID;
+};
+
+StructuredBuffer<VoxelData> Voxels;
 
 float VoxelValue(uint x, uint y, uint z)
 {
-    return Voxels[x + Dims.x * (y + Dims.y * z)];
+    return Voxels[x + Dims.x * (y + Dims.y * z)].distance;
+}
+
+int VoxelMaterial(uint3 i)
+{
+    return Voxels[i.x + Dims.x * (i.y + Dims.y * i.z)].materialID;
+}
+
+uint GetIndex(uint3 pos)
+{
+    // Clamp to prevent out-of-bounds crashes
+    pos = clamp(pos, uint3(0, 0, 0), Dims - 1);
+    return pos.x + Dims.x * (pos.y + Dims.y * pos.z);
 }
 
 // Voxel value with calculated gradient
@@ -64,12 +83,18 @@ RWByteAddressBuffer IndexBuffer;
 RWStructuredBuffer<uint> Counter; // used only for counting
 
 // Vertex buffer accessor
-void WriteVertex(uint offset, float3 p, float3 n)
+void WriteVertex(uint offset, float3 p, float3 n, float4 c)
 {
-    uint addr_p = offset * SIZEOF_FLOAT3 * 2;
-    uint addr_n = addr_p + SIZEOF_FLOAT3;
+    // If this number is NOT 40, only one triangle will look right
+    const uint stride = 40;
+    
+    uint addr_p = offset * stride;
+    uint addr_n = addr_p + 12;
+    uint addr_c = addr_n + 12;
+
     VertexBuffer.Store3(addr_p, asuint(p));
     VertexBuffer.Store3(addr_n, asuint(n));
+    VertexBuffer.Store4(addr_c, asuint(c));
 }
 
 // Index buffer accessor
@@ -132,6 +157,8 @@ void MeshReconstruction(uint3 id : SV_DispatchThreadID)
     // including ones without an intersection.
     float3 vertices[12];
     float3 normals[12];
+    float4 colors[12];
+    
     for (i = 0; i < 12; i++)
     {
         uint2 pair = EdgeVertexPair(i);
@@ -139,9 +166,39 @@ void MeshReconstruction(uint3 id : SV_DispatchThreadID)
         float4 sample2 = samples[pair.y];
         float3 vertex1 = id + CubeVertex(pair.x);
         float3 vertex2 = id + CubeVertex(pair.y);
-        float param = (Isovalue - sample1.w) / (sample2.w - sample1.w);
+        
+        float denominator = sample2.w - sample1.w;
+        float param = (Isovalue - sample1.w) / (abs(denominator) < 0.00001 ? 0.5 : denominator);
+        param = clamp(param, 0.0, 1.0); // Ensure the vertex stays on the edge
+        
         vertices[i] = TransformPoint(lerp(vertex1, vertex2, param));
         normals[i] = -normalize(lerp(sample1.xyz, sample2.xyz, param));
+        
+    
+    // Sample BOTH voxels on the edge
+        VoxelData v1 = Voxels[GetIndex(id + CubeVertex(pair.x))];
+        VoxelData v2 = Voxels[GetIndex(id + CubeVertex(pair.y))];
+
+    // MATERIAL SELECTION LOGIC:
+    // If v1 is air (ID 0), use v2's material. Otherwise use v1.
+    // This prevents the "Air" color (0,0,0,0) from leaking into the tooth surface.
+        int mat = (v1.materialID == 0) ? v2.materialID : v1.materialID;
+    
+    // If BOTH are air (rare on a surface), default to Enamel (1) 
+    // to avoid black spots.
+        if (mat == 0)
+            mat = 1;
+
+    // Map to your Shader Graph masks
+        float4 mask = float4(0, 0, 0, 1);
+        if (mat == 1)
+            mask = float4(1, 0, 0, 1); // Enamel (Red)
+        else if (mat == 2)
+            mask = float4(0, 1, 0, 1); // Dentin (Green)
+        else if (mat == 3)
+            mask = float4(0, 0, 1, 1); // Pulp (Blue)
+    
+        colors[i] = mask;
     }
 
     // Output triangles in the selected cube configuration.
@@ -157,9 +214,9 @@ void MeshReconstruction(uint3 id : SV_DispatchThreadID)
         if (count >= MaxTriangle) return;
 
         uint vidx = count * 3;
-        WriteVertex(vidx + 0, vertices[e1], normals[e1]);
-        WriteVertex(vidx + 1, vertices[e2], normals[e2]);
-        WriteVertex(vidx + 2, vertices[e3], normals[e3]);
+        WriteVertex(vidx + 0, vertices[e1], normals[e1], colors[e1]);
+        WriteVertex(vidx + 1, vertices[e2], normals[e2], colors[e2]);
+        WriteVertex(vidx + 2, vertices[e3], normals[e3], colors[e3]);
         WriteIndices(vidx, uint3(vidx, vidx + 1, vidx + 2));
     }
 }
@@ -174,11 +231,15 @@ void ClearUnused(uint id : SV_DispatchThreadID)
     while (true)
     {
         uint count = Counter.IncrementCounter();
-        if (count >= MaxTriangle) break;
+        
+        if (count >= MaxTriangle)
+            break;
+
         uint vidx = count * 3;
-        WriteVertex(vidx + 0, 0, 0);
-        WriteVertex(vidx + 1, 0, 0);
-        WriteVertex(vidx + 2, 0, 0);
+
+        WriteVertex(vidx + 0, 0, 0, 0);
+        WriteVertex(vidx + 1, 0, 0, 0);
+        WriteVertex(vidx + 2, 0, 0, 0);
         WriteIndices(vidx, uint3(0, 0, 0));
     }
 }

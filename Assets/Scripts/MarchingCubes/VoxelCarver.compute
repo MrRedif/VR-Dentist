@@ -1,7 +1,15 @@
 #pragma kernel Carve
 #pragma kernel Sample
 
-RWStructuredBuffer<float> Voxels;
+struct VoxelData
+{
+    float distance;
+    int materialID;
+};
+
+RWStructuredBuffer<VoxelData> Voxels;
+RWStructuredBuffer<float> FeedbackBuffer; // [0]=Depth, [1,2,3]=Normal, [4]=MaterialID
+
 uint3 Dims;
 
 float3 DrillPos; // 0 to 1 range
@@ -13,19 +21,65 @@ void Carve(uint3 id : SV_DispatchThreadID)
 {
     if (any(id >= Dims))
         return;
-
     uint index = id.x + (id.y * Dims.x) + (id.z * Dims.x * Dims.y);
+    
     float3 currentPos = (float3) id / (float3) Dims;
     float dist = distance(currentPos, DrillPos);
 
     if (dist < DrillRadius)
     {
-        // We need to move the value from Positive (Solid) 
-        // toward Negative (Air).
         float falloff = 1.0 - (dist / DrillRadius);
         
-        // Subtract from the density. 
-        // If it's 0.5 (Solid), subtracting 1.0 makes it -0.5 (Air).
-        Voxels[index] -= falloff * DrillStrength;
+        float hardness = 1.0;
+        if (Voxels[index].materialID == 1)
+            hardness = 0.5; // Enamel is hard
+        if (Voxels[index].materialID == 3)
+            hardness = 2.0; // Pulp is soft
+
+        Voxels[index].distance -= falloff * DrillStrength * hardness;
+        
+        // If distance becomes negative, it's now Air
+        if (Voxels[index].distance < 0)
+            Voxels[index].materialID = 0;
+    }
+}
+
+// Helper function to sample distance safely
+float GetDist(uint3 pos)
+{
+    pos = clamp(pos, uint3(0, 0, 0), Dims - 1);
+    uint index = pos.x + (pos.y * Dims.x) + (pos.z * Dims.x * Dims.y);
+    return Voxels[index].distance;
+}
+
+[numthreads(1, 1, 1)]
+void Sample(uint3 id : SV_DispatchThreadID)
+{
+    float3 scaledPos = DrillPos * (float3) (Dims - 1);
+    uint3 vId = uint3(scaledPos + 0.5);
+    vId = clamp(vId, uint3(0, 0, 0), Dims - 1);
+
+    // 2. Explicit Indexing
+    uint index = vId.x + (vId.y * Dims.x) + (vId.z * Dims.x * Dims.y);
+
+    // 3. Direct Read
+    VoxelData data = Voxels[index];
+    
+    FeedbackBuffer[0] = data.distance;
+    FeedbackBuffer[4] = (float) data.materialID;
+
+    // --- NORMAL CALCULATION ---
+    // Use the GetDist helper which handles clamping safely
+    float3 normal;
+    normal.x = GetDist(vId + uint3(1, 0, 0)) - GetDist(vId - uint3(1, 0, 0));
+    normal.y = GetDist(vId + uint3(0, 1, 0)) - GetDist(vId - uint3(0, 1, 0));
+    normal.z = GetDist(vId + uint3(0, 0, 1)) - GetDist(vId - uint3(0, 0, 1));
+    
+    if (length(normal) > 0.0001)
+    {
+        float3 n = normalize(normal);
+        FeedbackBuffer[1] = n.x;
+        FeedbackBuffer[2] = n.y;
+        FeedbackBuffer[3] = n.z;
     }
 }
