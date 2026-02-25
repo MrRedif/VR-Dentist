@@ -344,10 +344,9 @@ MonoBehaviour:
   surfaceValue: 0
   builderCompute: {fileID: 7200000, guid: 9f19ed91e8aa34430ac0ea80fb20eead, type: 3}
   _carverCompute: {fileID: 7200000, guid: 37c9d6ef60d4aa0459b58cf09e564871, type: 3}
-  _drillRadius: 0.01
+  _drillRadius: 0.25
   _drillStrength: 0.25
-  _drillTipVisual: {fileID: 1055573751}
-  _moveSpeed: 0.5
+  _drillTip: {fileID: 1055573751}
 --- !u!33 &510644144
 MeshFilter:
   m_ObjectHideFlags: 0

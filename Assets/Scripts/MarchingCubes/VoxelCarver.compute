@@ -8,11 +8,14 @@ struct VoxelData
 };
 
 RWStructuredBuffer<VoxelData> Voxels;
-RWStructuredBuffer<float> FeedbackBuffer; // [0]=Depth, [1,2,3]=Normal, [4]=MaterialID
+RWStructuredBuffer<float> FeedbackBuffer;
 
 uint3 Dims;
+float3 _VolumeWorldPos; // The world position of your tooth/grid corner
+float _DrillWorldPos; // The world position of the drill tip
+float _VoxelSize;
 
-float3 DrillPos; // 0 to 1 range
+float4x4 _WorldToDrillMatrix; //drillTip.worldToLocalMatrix
 float DrillRadius;
 float DrillStrength;
 
@@ -21,10 +24,17 @@ void Carve(uint3 id : SV_DispatchThreadID)
 {
     if (any(id >= Dims))
         return;
+
     uint index = id.x + (id.y * Dims.x) + (id.z * Dims.x * Dims.y);
     
-    float3 currentPos = (float3) id / (float3) Dims;
-    float dist = distance(currentPos, DrillPos);
+    //Convert the current thread ID to a World Space Position
+    float3 worldVoxelPos = _VolumeWorldPos + (id * _VoxelSize);
+
+    //Transform the world position into the Drill's Local Space
+    float3 localPos = mul(_WorldToDrillMatrix, float4(worldVoxelPos, 1.0)).xyz;
+
+    //Local Space
+    float dist = length(localPos);
 
     if (dist < DrillRadius)
     {
@@ -38,8 +48,7 @@ void Carve(uint3 id : SV_DispatchThreadID)
 
         Voxels[index].distance -= falloff * DrillStrength * hardness;
         
-        // If distance becomes negative, it's now Air
-        if (Voxels[index].distance < 0)
+        if (Voxels[index].distance < 0)//Make it air
             Voxels[index].materialID = 0;
     }
 }
@@ -55,21 +64,29 @@ float GetDist(uint3 pos)
 [numthreads(1, 1, 1)]
 void Sample(uint3 id : SV_DispatchThreadID)
 {
-    float3 scaledPos = DrillPos * (float3) (Dims - 1);
-    uint3 vId = uint3(scaledPos + 0.5);
+    float3 drillWorldPos = _DrillWorldPos; 
+
+    //Convert World Position to Voxel Index
+    //Subtract the volume corner and divide by voxel size
+    float3 relativePos = drillWorldPos - _VolumeWorldPos;
+    float3 voxelCoords = relativePos / _VoxelSize;
+    
+    // Round to the nearest integer index
+    uint3 vId = uint3(voxelCoords + 0.5);
+
+    // Safety clamp to ensure we don't read outside the buffer
     vId = clamp(vId, uint3(0, 0, 0), Dims - 1);
 
-    // 2. Explicit Indexing
+    // 3. Explicit Indexing
     uint index = vId.x + (vId.y * Dims.x) + (vId.z * Dims.x * Dims.y);
 
-    // 3. Direct Read
     VoxelData data = Voxels[index];
     
     FeedbackBuffer[0] = data.distance;
-    FeedbackBuffer[4] = (float) data.materialID;
+    FeedbackBuffer[4] = (float)data.materialID;
 
     // --- NORMAL CALCULATION ---
-    // Use the GetDist helper which handles clamping safely
+    // This calculates the gradient of the SDF at the drill's tip
     float3 normal;
     normal.x = GetDist(vId + uint3(1, 0, 0)) - GetDist(vId - uint3(1, 0, 0));
     normal.y = GetDist(vId + uint3(0, 1, 0)) - GetDist(vId - uint3(0, 1, 0));
@@ -81,5 +98,12 @@ void Sample(uint3 id : SV_DispatchThreadID)
         FeedbackBuffer[1] = n.x;
         FeedbackBuffer[2] = n.y;
         FeedbackBuffer[3] = n.z;
+    }
+    else 
+    {
+        // Reset normal if in empty space
+        FeedbackBuffer[1] = 0;
+        FeedbackBuffer[2] = 0;
+        FeedbackBuffer[3] = 0;
     }
 }
