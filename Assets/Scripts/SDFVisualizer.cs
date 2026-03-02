@@ -1,4 +1,5 @@
 using UnityEngine;
+using UnityEngine.XR;
 
 namespace MarchingCubes
 {
@@ -18,7 +19,7 @@ namespace MarchingCubes
 
         ComputeBuffer voxelBuffer;
         ComputeBuffer feedbackBuffer;
-        float[] feedbackData = new float[5];
+        int[] feedbackData = new int[5];
         MeshBuilder builder;
         Vector3Int dims;
 
@@ -87,7 +88,7 @@ namespace MarchingCubes
             voxelBuffer.SetData(voxelData);
 
             // 6. Initialize Feedback and Mesh Builder
-            feedbackBuffer = new ComputeBuffer(5, sizeof(float));
+            feedbackBuffer = new ComputeBuffer(5, sizeof(int));
             builder = new MeshBuilder(dims, _triangleBudget, builderCompute);
 
             Debug.Log($"Multi-Layer SDF Initialized: {dims.x}x{dims.y}x{dims.z}");
@@ -96,6 +97,9 @@ namespace MarchingCubes
         void Update()
         {
             if (voxelBuffer == null) return;
+
+            // This clears the 'Max' values so we get a fresh sample this frame
+            feedbackBuffer.SetData(new int[] { 0, 0, 0, 0, 0 });
 
             // 1. Prepare Spatial Data
             // Assuming 'this.transform' is the root of your voxel volume
@@ -112,14 +116,16 @@ namespace MarchingCubes
             // 3. Run Sample Kernel
             int sampleKernel = _carverCompute.FindKernel("Sample");
             _carverCompute.SetBuffer(sampleKernel, "Voxels", voxelBuffer);
-            _carverCompute.SetBuffer(sampleKernel, "FeedbackBuffer", feedbackBuffer);
+            _carverCompute.SetMatrix("_DrillLocalToWorld", tip.localToWorldMatrix);
+            _carverCompute.SetBuffer(sampleKernel, "FeedbackBufferInt", feedbackBuffer);
             _carverCompute.SetVector("_DrillWorldPos", tip.position);
-            _carverCompute.Dispatch(sampleKernel, 1, 1, 1);
+            _carverCompute.Dispatch(sampleKernel, 2, 2, 2);
             feedbackBuffer.GetData(feedbackData);
 
             // 4. Run Carve Kernel
             int carveKern = _carverCompute.FindKernel("Carve");
             _carverCompute.SetBuffer(carveKern, "Voxels", voxelBuffer);
+
             _carverCompute.SetMatrix("_WorldToDrillMatrix", tip.worldToLocalMatrix);
 
             _carverCompute.SetFloat("DrillRadius", _drillRadius);
@@ -130,21 +136,28 @@ namespace MarchingCubes
                 Mathf.CeilToInt(dims.y / 8f),
                 Mathf.CeilToInt(dims.z / 8f));
 
-            // 5. Process Feedback & Haptics
-            float depth = feedbackData[0];
-            Vector3 surfaceNormal = new Vector3(feedbackData[1], feedbackData[2], feedbackData[3]);
-            int materialID = (int)feedbackData[4];
 
-            if (depth < 0)
+            float penetration = feedbackData[0] / 1000.0f;
+            Vector3 surfaceNormal = new Vector3(
+                        feedbackData[1] / 1000.0f,
+                        feedbackData[2] / 1000.0f,
+                        feedbackData[3] / 1000.0f
+                        );
+
+            int materialID = feedbackData[4];
+
+            if (penetration > 0)
             {
-                float strength = 0.2f;
-                if (materialID == 1) strength = 0.8f;      // Enamel (High frequency/strength)
-                else if (materialID == 2) strength = 0.5f; // Dentin
-                else if (materialID == 3) strength = 0.2f; // Pulp (Soft)
+                // 1. Calculate base strength from material
+                float baseStrength = (materialID == 1) ? 0.8f : 0.4f;
 
-                ControllerHaptics.TriggerVibration(UnityEngine.XR.XRNode.RightHand, strength, 0.05f);
+                // 2. Multiply by penetration (Deeper press = Stronger buzz)
+                // We clamp it so it doesn't get crazy
+                float hapticForce = Mathf.Clamp01(penetration / _drillRadius) * baseStrength;
+
+                ControllerHaptics.TriggerVibration(XRNode.RightHand, hapticForce, 0.05f);
             }
-
+            Debug.Log($"Penetration: {penetration}, Normal:{surfaceNormal}, Material:{materialID}");
             builder.BuildIsosurface(voxelBuffer, surfaceValue, GRID_SCALE);
             meshFilter.sharedMesh = builder.Mesh;
         }

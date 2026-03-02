@@ -8,16 +8,30 @@ struct VoxelData
 };
 
 RWStructuredBuffer<VoxelData> Voxels;
-RWStructuredBuffer<float> FeedbackBuffer;
+RWStructuredBuffer<int> FeedbackBufferInt;
 
 uint3 Dims;
 float3 _VolumeWorldPos; // The world position of your tooth/grid corner
-float _DrillWorldPos; // The world position of the drill tip
 float _VoxelSize;
 
 float4x4 _WorldToDrillMatrix; //drillTip.worldToLocalMatrix
+float4x4 _DrillLocalToWorld; //drillTip.localToWorldMatrix
 float DrillRadius;
 float DrillStrength;
+
+float sdBox(float3 p, float3 b)
+{
+    float3 q = abs(p) - b;
+    return length(max(q, 0.0)) + min(max(q.x, max(q.y, q.z)), 0.0);
+}
+
+
+float GetDrillSDF(float3 localPos)
+{
+    //return length(localPos) - DrillRadius;
+    return sdBox(localPos, float3(DrillRadius, DrillRadius, DrillRadius));
+}
+
 
 [numthreads(8, 8, 8)]
 void Carve(uint3 id : SV_DispatchThreadID)
@@ -28,17 +42,16 @@ void Carve(uint3 id : SV_DispatchThreadID)
     uint index = id.x + (id.y * Dims.x) + (id.z * Dims.x * Dims.y);
     
     //Convert the current thread ID to a World Space Position
-    float3 worldVoxelPos = _VolumeWorldPos + (id * _VoxelSize);
+    float3 worldVoxelPos = _VolumeWorldPos + (id * _VoxelSize) + (_VoxelSize * 0.5f);
 
     //Transform the world position into the Drill's Local Space
     float3 localPos = mul(_WorldToDrillMatrix, float4(worldVoxelPos, 1.0)).xyz;
 
-    //Local Space
-    float dist = length(localPos);
+    float distToSurface = GetDrillSDF(localPos);
 
-    if (dist < DrillRadius)
+    if (distToSurface < 0)
     {
-        float falloff = 1.0 - (dist / DrillRadius);
+        float falloff = saturate(-distToSurface / DrillRadius);
         
         float hardness = 1.0;
         if (Voxels[index].materialID == 1)
@@ -61,49 +74,63 @@ float GetDist(uint3 pos)
     return Voxels[index].distance;
 }
 
-[numthreads(1, 1, 1)]
+[numthreads(8, 8, 8)]
 void Sample(uint3 id : SV_DispatchThreadID)
 {
-    float3 drillWorldPos = _DrillWorldPos; 
+    // 1. Get Drill Position from Matrix
+    float3 drillWorldPos = float3(_DrillLocalToWorld[0][3], _DrillLocalToWorld[1][3], _DrillLocalToWorld[2][3]);
 
-    //Convert World Position to Voxel Index
-    //Subtract the volume corner and divide by voxel size
-    float3 relativePos = drillWorldPos - _VolumeWorldPos;
-    float3 voxelCoords = relativePos / _VoxelSize;
+    // 2. Map the CENTER to a Voxel Index
+    float3 centerVoxelPos = (drillWorldPos - _VolumeWorldPos.xyz) / _VoxelSize;
     
-    // Round to the nearest integer index
-    uint3 vId = uint3(voxelCoords + 0.5);
+    // 3. Offset logic for 16x16x16
+    // Since Dispatch(2,2,2) and numthreads(8,8,8) results in id.xyz from 0-15
+    // We subtract 8 to center the 16x16x16 box on the drill tip
+    int3 offset = (int3) id - 8;
+    int3 sampleId = (int3) floor(centerVoxelPos + 0.5) + offset;
 
-    // Safety clamp to ensure we don't read outside the buffer
-    vId = clamp(vId, uint3(0, 0, 0), Dims - 1);
+    // Boundary check
+    if (any(sampleId < 0) || any(sampleId >= (int3) Dims))
+        return;
 
-    // 3. Explicit Indexing
-    uint index = vId.x + (vId.y * Dims.x) + (vId.z * Dims.x * Dims.y);
-
+    uint index = sampleId.x + (sampleId.y * Dims.x) + (sampleId.z * Dims.x * Dims.y);
     VoxelData data = Voxels[index];
-    
-    FeedbackBuffer[0] = data.distance;
-    FeedbackBuffer[4] = (float)data.materialID;
 
-    // --- NORMAL CALCULATION ---
-    // This calculates the gradient of the SDF at the drill's tip
-    float3 normal;
-    normal.x = GetDist(vId + uint3(1, 0, 0)) - GetDist(vId - uint3(1, 0, 0));
-    normal.y = GetDist(vId + uint3(0, 1, 0)) - GetDist(vId - uint3(0, 1, 0));
-    normal.z = GetDist(vId + uint3(0, 0, 1)) - GetDist(vId - uint3(0, 0, 1));
+    if (data.materialID == 0)
+        return;
+
+    // 4. Match the Carver's precise Center-Voxel math
+    float3 worldVoxelPos = _VolumeWorldPos + (sampleId * _VoxelSize) + (_VoxelSize * 0.5f);
+    float3 localPos = mul(_WorldToDrillMatrix, float4(worldVoxelPos, 1.0)).xyz;
     
-    if (length(normal) > 0.0001)
+    // 5. Use the shared SDF logic (Sphere for now)
+    float distToSurface = length(localPos) - DrillRadius;
+    float penetration = -distToSurface;
+
+    if (penetration > 0)
     {
-        float3 n = normalize(normal);
-        FeedbackBuffer[1] = n.x;
-        FeedbackBuffer[2] = n.y;
-        FeedbackBuffer[3] = n.z;
-    }
-    else 
-    {
-        // Reset normal if in empty space
-        FeedbackBuffer[1] = 0;
-        FeedbackBuffer[2] = 0;
-        FeedbackBuffer[3] = 0;
+        int penInt = (int) (penetration * 1000.0f);
+        int originalValue;
+        
+        InterlockedMax(FeedbackBufferInt[0], penInt, originalValue);
+
+        if (penInt > originalValue)
+        {
+            // Store Material and Normal only for the "Winning" deepest voxel
+            FeedbackBufferInt[4] = data.materialID;
+
+            float3 normal;
+            normal.x = GetDist(sampleId + uint3(1, 0, 0)) - GetDist(sampleId - uint3(1, 0, 0));
+            normal.y = GetDist(sampleId + uint3(0, 1, 0)) - GetDist(sampleId - uint3(0, 1, 0));
+            normal.z = GetDist(sampleId + uint3(0, 0, 1)) - GetDist(sampleId - uint3(0, 0, 1));
+            
+            if (length(normal) > 0.0001)
+            {
+                float3 n = normalize(normal);
+                FeedbackBufferInt[1] = (int) (n.x * 1000.0f);
+                FeedbackBufferInt[2] = (int) (n.y * 1000.0f);
+                FeedbackBufferInt[3] = (int) (n.z * 1000.0f);
+            }
+        }
     }
 }
