@@ -7,29 +7,37 @@ struct VoxelData
     int materialID;
 };
 
+Texture3D<float> _DrillSDFTexture;
+SamplerState sampler_DrillSDFTexture;
+
 RWStructuredBuffer<VoxelData> Voxels;
 RWStructuredBuffer<int> FeedbackBufferInt;
 
 uint3 Dims;
-float3 _VolumeWorldPos; // The world position of your tooth/grid corner
+float3 _VolumeWorldPos; // The world position of tooth/grid corner
 float _VoxelSize;
 
 float4x4 _WorldToDrillMatrix; //drillTip.worldToLocalMatrix
 float4x4 _DrillLocalToWorld; //drillTip.localToWorldMatrix
-float DrillRadius;
+
 float DrillStrength;
-
-float sdBox(float3 p, float3 b)
-{
-    float3 q = abs(p) - b;
-    return length(max(q, 0.0)) + min(max(q.x, max(q.y, q.z)), 0.0);
-}
-
 
 float GetDrillSDF(float3 localPos)
 {
-    //return length(localPos) - DrillRadius;
-    return sdBox(localPos, float3(DrillRadius, DrillRadius, DrillRadius));
+    // 1. Map local position directly to UVW (0 to 1)
+    float3 uvw = localPos + 0.5f;
+
+    // 2. Boundary check
+    if (any(uvw < 0) || any(uvw > 1))
+        return 1.0;
+
+    // 3. Sample the R channel
+    float sdfValue = _DrillSDFTexture.SampleLevel(sampler_DrillSDFTexture, uvw, 0).r;
+
+    // 4. Return the raw SDF value
+    // Since we don't have a radius, we assume 0.5 is the surface.
+    // Negative = Inside, Positive = Outside
+    return sdfValue;
 }
 
 
@@ -51,7 +59,7 @@ void Carve(uint3 id : SV_DispatchThreadID)
 
     if (distToSurface < 0)
     {
-        float falloff = saturate(-distToSurface / DrillRadius);
+        float falloff = saturate(-distToSurface * 2.0);
         
         float hardness = 1.0;
         if (Voxels[index].materialID == 1)
@@ -103,8 +111,7 @@ void Sample(uint3 id : SV_DispatchThreadID)
     float3 worldVoxelPos = _VolumeWorldPos + (sampleId * _VoxelSize) + (_VoxelSize * 0.5f);
     float3 localPos = mul(_WorldToDrillMatrix, float4(worldVoxelPos, 1.0)).xyz;
     
-    // 5. Use the shared SDF logic (Sphere for now)
-    float distToSurface = length(localPos) - DrillRadius;
+    float distToSurface = GetDrillSDF(localPos);
     float penetration = -distToSurface;
 
     if (penetration > 0)

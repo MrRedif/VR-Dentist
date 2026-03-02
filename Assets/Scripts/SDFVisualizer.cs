@@ -11,7 +11,7 @@ namespace MarchingCubes
         [SerializeField] Texture3D _enamelSDF;
         [SerializeField] Texture3D _dentinSDF;
         [SerializeField] Texture3D _pulpSDF;
-        const float GRID_SCALE = 0.00025f;
+        const float GRID_SCALE = 0.00005f;
         [SerializeField] int _triangleBudget = 500000;
         [SerializeField] float surfaceValue = 0.001f;
 
@@ -24,12 +24,14 @@ namespace MarchingCubes
         Vector3Int dims;
 
         [Header("Carving Settings")]
+        [SerializeField] Texture3D _drillSDF;
         [SerializeField] ComputeShader _carverCompute;
-        [SerializeField] float _drillRadius = 0.05f;
         [SerializeField] float _drillStrength = 1.0f;
 
         [SerializeField] Transform _drillTip;
 
+        private int carveKernel;
+        private int sampleKernel;
         MeshFilter meshFilter;
 
         private void Awake()
@@ -92,6 +94,13 @@ namespace MarchingCubes
             builder = new MeshBuilder(dims, _triangleBudget, builderCompute);
 
             Debug.Log($"Multi-Layer SDF Initialized: {dims.x}x{dims.y}x{dims.z}");
+
+            carveKernel = _carverCompute.FindKernel("Carve");
+            sampleKernel = _carverCompute.FindKernel("Sample");
+
+            // Bind the Texture ONCE
+            _carverCompute.SetTexture(carveKernel, "_DrillSDFTexture", _drillSDF);
+            _carverCompute.SetTexture(sampleKernel, "_DrillSDFTexture", _drillSDF);
         }
 
         void Update()
@@ -114,7 +123,6 @@ namespace MarchingCubes
             _carverCompute.SetFloat("_VoxelSize", GRID_SCALE);
 
             // 3. Run Sample Kernel
-            int sampleKernel = _carverCompute.FindKernel("Sample");
             _carverCompute.SetBuffer(sampleKernel, "Voxels", voxelBuffer);
             _carverCompute.SetMatrix("_DrillLocalToWorld", tip.localToWorldMatrix);
             _carverCompute.SetBuffer(sampleKernel, "FeedbackBufferInt", feedbackBuffer);
@@ -123,15 +131,11 @@ namespace MarchingCubes
             feedbackBuffer.GetData(feedbackData);
 
             // 4. Run Carve Kernel
-            int carveKern = _carverCompute.FindKernel("Carve");
-            _carverCompute.SetBuffer(carveKern, "Voxels", voxelBuffer);
-
+            _carverCompute.SetBuffer(carveKernel, "Voxels", voxelBuffer);
             _carverCompute.SetMatrix("_WorldToDrillMatrix", tip.worldToLocalMatrix);
-
-            _carverCompute.SetFloat("DrillRadius", _drillRadius);
             _carverCompute.SetFloat("DrillStrength", _drillStrength * Time.deltaTime);
 
-            _carverCompute.Dispatch(carveKern,
+            _carverCompute.Dispatch(carveKernel,
                 Mathf.CeilToInt(dims.x / 8f),
                 Mathf.CeilToInt(dims.y / 8f),
                 Mathf.CeilToInt(dims.z / 8f));
@@ -146,18 +150,21 @@ namespace MarchingCubes
 
             int materialID = feedbackData[4];
 
-            if (penetration > 0)
+            if (materialID > 0)
             {
                 // 1. Calculate base strength from material
-                float baseStrength = (materialID == 1) ? 0.8f : 0.4f;
+                float baseStrength = (materialID == 1) ? 1f : 0.75f;
 
                 // 2. Multiply by penetration (Deeper press = Stronger buzz)
                 // We clamp it so it doesn't get crazy
-                float hapticForce = Mathf.Clamp01(penetration / _drillRadius) * baseStrength;
+                float hapticForce = baseStrength;
 
                 ControllerHaptics.TriggerVibration(XRNode.RightHand, hapticForce, 0.05f);
+            }else
+            {
+                ControllerHaptics.TriggerVibration(XRNode.RightHand, 0.5f, 0.05f);
             }
-            Debug.Log($"Penetration: {penetration}, Normal:{surfaceNormal}, Material:{materialID}");
+                Debug.Log($"Penetration: {penetration}, Normal:{surfaceNormal}, Material:{materialID}");
             builder.BuildIsosurface(voxelBuffer, surfaceValue, GRID_SCALE);
             meshFilter.sharedMesh = builder.Mesh;
         }
