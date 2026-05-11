@@ -51,13 +51,14 @@ Material:
         m_Offset: {x: 0, y: 0}
     m_Ints: []
     m_Floats:
-    - _Metalic: 0.599
+    - _Metalic: 0.788
     - _QueueControl: 0
     - _QueueOffset: 0
-    - _Smoothness: 0.342
+    - _Smoothness: 0.182
     m_Colors:
     - _DentinColor: {r: 1, g: 0.8589034, b: 0.6273585, a: 0}
     - _Emmision: {r: 0, g: 0, b: 0, a: 0}
     - _EnamelColor: {r: 0.9622642, g: 0.9622642, b: 0.9622642, a: 0}
+    - _PulpColor: {r: 0.7372549, g: 0, b: 0, a: 0}
   m_BuildTextureStacks: []
   m_AllowLocking: 1

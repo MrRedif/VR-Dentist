@@ -11,7 +11,7 @@ namespace MarchingCubes
         [SerializeField] Texture3D _enamelSDF;
         [SerializeField] Texture3D _dentinSDF;
         [SerializeField] Texture3D _pulpSDF;
-        const float GRID_SCALE = 0.00005f;
+        const float GRID_SCALE = 0.000125f;
         [SerializeField] int _triangleBudget = 500000;
         [SerializeField] float surfaceValue = 0.001f;
 
@@ -67,7 +67,8 @@ namespace MarchingCubes
                 float pDist = -pulpPix[i].r;
 
                 // Determine the primary surface distance (The outer boundary)
-                voxelData[i].distance = eDist;
+                float combinedDist = Mathf.Max(eDist, Mathf.Max(dDist, pDist));
+                voxelData[i].distance = combinedDist;
 
                 if (pDist > 0)
                 {
@@ -127,7 +128,10 @@ namespace MarchingCubes
             _carverCompute.SetMatrix("_DrillLocalToWorld", tip.localToWorldMatrix);
             _carverCompute.SetBuffer(sampleKernel, "FeedbackBufferInt", feedbackBuffer);
             _carverCompute.SetVector("_DrillWorldPos", tip.position);
-            _carverCompute.Dispatch(sampleKernel, 2, 2, 2);
+            _carverCompute.Dispatch(sampleKernel,
+                Mathf.CeilToInt(dims.x / 8f),
+                Mathf.CeilToInt(dims.y / 8f),
+                Mathf.CeilToInt(dims.z / 8f));
             feedbackBuffer.GetData(feedbackData);
 
             // 4. Run Carve Kernel
@@ -153,18 +157,16 @@ namespace MarchingCubes
             if (materialID > 0)
             {
                 // 1. Calculate base strength from material
-                float baseStrength = (materialID == 1) ? 1f : 0.75f;
+                float baseStrength = (materialID == 1) ? 1f : 0.7f;
 
-                // 2. Multiply by penetration (Deeper press = Stronger buzz)
-                // We clamp it so it doesn't get crazy
                 float hapticForce = baseStrength;
-
                 ControllerHaptics.TriggerVibration(XRNode.RightHand, hapticForce, 0.05f);
             }else
             {
-                ControllerHaptics.TriggerVibration(XRNode.RightHand, 0.5f, 0.05f);
+                ControllerHaptics.TriggerVibration(XRNode.RightHand, 0.1f, 0.05f);
             }
-                Debug.Log($"Penetration: {penetration}, Normal:{surfaceNormal}, Material:{materialID}");
+
+            Debug.Log($"Penetration: {penetration}, Normal:{surfaceNormal}, Material:{materialID}");
             builder.BuildIsosurface(voxelBuffer, surfaceValue, GRID_SCALE);
             meshFilter.sharedMesh = builder.Mesh;
         }

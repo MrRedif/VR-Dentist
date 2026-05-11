@@ -85,29 +85,24 @@ float GetDist(uint3 pos)
 [numthreads(8, 8, 8)]
 void Sample(uint3 id : SV_DispatchThreadID)
 {
-    // 1. Get Drill Position from Matrix
-    float3 drillWorldPos = float3(_DrillLocalToWorld[0][3], _DrillLocalToWorld[1][3], _DrillLocalToWorld[2][3]);
+    // 1. Doðrudan Thread ID'yi Voxel Koordinatý olarak kullan
+    // Artýk drill konumuna göre ofset almýyoruz, tüm volume'u geziyoruz.
+    int3 sampleId = (int3) id;
 
-    // 2. Map the CENTER to a Voxel Index
-    float3 centerVoxelPos = (drillWorldPos - _VolumeWorldPos.xyz) / _VoxelSize;
-    
-    // 3. Offset logic for 16x16x16
-    // Since Dispatch(2,2,2) and numthreads(8,8,8) results in id.xyz from 0-15
-    // We subtract 8 to center the 16x16x16 box on the drill tip
-    int3 offset = (int3) id - 8;
-    int3 sampleId = (int3) floor(centerVoxelPos + 0.5) + offset;
-
-    // Boundary check
-    if (any(sampleId < 0) || any(sampleId >= (int3) Dims))
+    // 2. Sýnýr kontrolü (Dispatch edilen thread sayýsý Dims'den büyükse hata önlemek için)
+    if (any(sampleId >= (int3) Dims))
         return;
 
+    // 3. Voxel verisini çek
     uint index = sampleId.x + (sampleId.y * Dims.x) + (sampleId.z * Dims.x * Dims.y);
     VoxelData data = Voxels[index];
 
+    // Boþ voxelleri atla
     if (data.materialID == 0)
         return;
 
-    // 4. Match the Carver's precise Center-Voxel math
+    // 4. Drill SDF hesaplamasý
+    // Voxel'in dünyadaki yerini bul (SDF kontrolü için hala drill'e olan uzaklýðýna bakýyoruz)
     float3 worldVoxelPos = _VolumeWorldPos + (sampleId * _VoxelSize) + (_VoxelSize * 0.5f);
     float3 localPos = mul(_WorldToDrillMatrix, float4(worldVoxelPos, 1.0)).xyz;
     
@@ -119,13 +114,14 @@ void Sample(uint3 id : SV_DispatchThreadID)
         int penInt = (int) (penetration * 1000.0f);
         int originalValue;
         
+        // En derin penetration'ý bul
         InterlockedMax(FeedbackBufferInt[0], penInt, originalValue);
 
         if (penInt > originalValue)
         {
-            // Store Material and Normal only for the "Winning" deepest voxel
             FeedbackBufferInt[4] = data.materialID;
 
+            // Normal hesaplama (Merkezi farklar yöntemi)
             float3 normal;
             normal.x = GetDist(sampleId + uint3(1, 0, 0)) - GetDist(sampleId - uint3(1, 0, 0));
             normal.y = GetDist(sampleId + uint3(0, 1, 0)) - GetDist(sampleId - uint3(0, 1, 0));
