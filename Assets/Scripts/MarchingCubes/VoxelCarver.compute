@@ -15,6 +15,8 @@ RWStructuredBuffer<int> FeedbackBufferInt;
 
 uint3 Dims;
 float3 _VolumeWorldPos; // The world position of tooth/grid corner
+float3 _DrillWorldPos; // The world position of the drill tip (passed from C#)
+
 float _VoxelSize;
 
 float4x4 _WorldToDrillMatrix; //drillTip.worldToLocalMatrix
@@ -85,24 +87,24 @@ float GetDist(uint3 pos)
 [numthreads(8, 8, 8)]
 void Sample(uint3 id : SV_DispatchThreadID)
 {
-    // 1. Doðrudan Thread ID'yi Voxel Koordinatý olarak kullan
-    // Artýk drill konumuna göre ofset almýyoruz, tüm volume'u geziyoruz.
-    int3 sampleId = (int3) id;
 
-    // 2. Sýnýr kontrolü (Dispatch edilen thread sayýsý Dims'den büyükse hata önlemek için)
-    if (any(sampleId >= (int3) Dims))
+    float3 drillPos = _DrillWorldPos;
+
+
+    float3 centerVoxelPos = (drillPos - _VolumeWorldPos) / _VoxelSize;
+    
+    int3 offset = (int3) id - 32;
+    int3 sampleId = (int3) floor(centerVoxelPos) + offset;
+
+    if (any(sampleId < 0) || any(sampleId >= (int3) Dims))
         return;
 
-    // 3. Voxel verisini çek
     uint index = sampleId.x + (sampleId.y * Dims.x) + (sampleId.z * Dims.x * Dims.y);
     VoxelData data = Voxels[index];
 
-    // Boþ voxelleri atla
     if (data.materialID == 0)
         return;
 
-    // 4. Drill SDF hesaplamasý
-    // Voxel'in dünyadaki yerini bul (SDF kontrolü için hala drill'e olan uzaklýðýna bakýyoruz)
     float3 worldVoxelPos = _VolumeWorldPos + (sampleId * _VoxelSize) + (_VoxelSize * 0.5f);
     float3 localPos = mul(_WorldToDrillMatrix, float4(worldVoxelPos, 1.0)).xyz;
     
@@ -114,22 +116,20 @@ void Sample(uint3 id : SV_DispatchThreadID)
         int penInt = (int) (penetration * 1000.0f);
         int originalValue;
         
-        // En derin penetration'ý bul
         InterlockedMax(FeedbackBufferInt[0], penInt, originalValue);
 
         if (penInt > originalValue)
         {
-            FeedbackBufferInt[4] = data.materialID;
+            FeedbackBufferInt[4] = (int) data.materialID;
 
-            // Normal hesaplama (Merkezi farklar yöntemi)
-            float3 normal;
-            normal.x = GetDist(sampleId + uint3(1, 0, 0)) - GetDist(sampleId - uint3(1, 0, 0));
-            normal.y = GetDist(sampleId + uint3(0, 1, 0)) - GetDist(sampleId - uint3(0, 1, 0));
-            normal.z = GetDist(sampleId + uint3(0, 0, 1)) - GetDist(sampleId - uint3(0, 0, 1));
+            float3 n;
+            n.x = GetDist(sampleId + int3(1, 0, 0)) - GetDist(sampleId - int3(1, 0, 0));
+            n.y = GetDist(sampleId + int3(0, 1, 0)) - GetDist(sampleId - int3(0, 1, 0));
+            n.z = GetDist(sampleId + int3(0, 0, 1)) - GetDist(sampleId - int3(0, 0, 1));
             
-            if (length(normal) > 0.0001)
+            if (length(n) > 0.0001)
             {
-                float3 n = normalize(normal);
+                n = -normalize(n);
                 FeedbackBufferInt[1] = (int) (n.x * 1000.0f);
                 FeedbackBufferInt[2] = (int) (n.y * 1000.0f);
                 FeedbackBufferInt[3] = (int) (n.z * 1000.0f);
