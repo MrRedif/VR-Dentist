@@ -20,7 +20,7 @@ namespace MarchingCubes
         private Texture3D _drillSDF;
 
         [Header("Settings")]
-        [SerializeField] private float _gridScale = 0.000125f;
+        public float gridScale = 0.000125f;
         [SerializeField] private int _triangleBudget = 500000;
         [SerializeField] private float _surfaceValue = 0.001f;
         private float _drillStrength = 1.0f;
@@ -141,12 +141,12 @@ namespace MarchingCubes
         private void RunComputeKernels()
         {
             _feedbackBuffer.SetData(new int[] { 0, 0, 0, 0, 0 });
-            Vector3 volumeCorner = transform.position - (Vector3.Scale((Vector3)_dims, Vector3.one * _gridScale) * 0.5f);
+            Vector3 volumeCorner = transform.position - (Vector3.Scale((Vector3)_dims, Vector3.one * gridScale) * 0.5f);
 
             // Ortak Parametreler
             _carverCompute.SetInts(DimsProp, _dims.x, _dims.y, _dims.z);
             _carverCompute.SetVector(VolumeWorldPosProp, volumeCorner);
-            _carverCompute.SetFloat(VoxelSizeProp, _gridScale);
+            _carverCompute.SetFloat(VoxelSizeProp, gridScale);
 
             // 1. Sample Kernel (Geri bildirim için)
             _carverCompute.SetBuffer(_sampleKernel, VoxelsProp, _voxelBuffer);
@@ -194,7 +194,7 @@ namespace MarchingCubes
 
         private void RenderFinalMesh()
         {
-            _builder.BuildIsosurface(_voxelBuffer, _surfaceValue, _gridScale);
+            _builder.BuildIsosurface(_voxelBuffer, _surfaceValue, gridScale);
             _meshFilter.sharedMesh = _builder.Mesh;
         }
 
@@ -219,13 +219,13 @@ namespace MarchingCubes
                 return;
             }
 
-            _gridScale = newScale;
+            gridScale = newScale;
             if (_voxelBuffer != null && _builder != null)
             {
                 RenderFinalMesh();
             }
 
-            Debug.Log($"Grid Scale güncellendi: {_gridScale}");
+            Debug.Log($"Grid Scale güncellendi: {gridScale}");
         }
 
         public void ChangeDrill(DrillTipBehaviour tip)
@@ -249,7 +249,7 @@ namespace MarchingCubes
             if (_dims.x == 0) return;
             Gizmos.matrix = transform.localToWorldMatrix;
             Gizmos.color = Color.yellow;
-            Gizmos.DrawWireCube(Vector3.zero, (Vector3)_dims * _gridScale);
+            Gizmos.DrawWireCube(Vector3.zero, (Vector3)_dims * gridScale);
         }
     }
 }

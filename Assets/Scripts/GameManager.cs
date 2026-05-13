@@ -14,15 +14,17 @@ public class GameManager : MonoBehaviour
     [SerializeField] SDFVisualizer sdfVisualizer;
     [SerializeField] Transform rotorHoldPoint;
     Vector3 initialDrillScale;
+    float initialGridScale;
     float zoom = 1f;
     void Awake()
     {
         initialDrillScale = rotorHoldPoint.localScale;
+        initialGridScale = sdfVisualizer.gridScale;
         var aButton = InputSystem.actions.FindAction("AButton");
         aButton.performed += ctx => 
         {
             zoom += 0.1f;
-            sdfVisualizer.UpdateGridScale(0.000125f * zoom); // Daha yüksek çözünürlük
+            sdfVisualizer.UpdateGridScale(initialGridScale * zoom); // Daha yüksek çözünürlük
             rotorHoldPoint.localScale = initialDrillScale * zoom; // Rotoru da ölçeklendir
         };
 
