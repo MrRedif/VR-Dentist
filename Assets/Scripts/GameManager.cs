@@ -1,9 +1,8 @@
 using MarchingCubes;
-using System.Collections.Generic;
 using Unity.XR.CoreUtils;
 using UnityEngine;
 using UnityEngine.InputSystem;
-using UnityEngine.XR;
+
 
 public class GameManager : MonoBehaviour
 {
@@ -16,28 +15,35 @@ public class GameManager : MonoBehaviour
     Vector3 initialDrillScale;
     float initialGridScale;
     float zoom = 1f;
+
+
+    InputAction rightAxis;
     void Awake()
     {
         initialDrillScale = rotorHoldPoint.localScale;
         initialGridScale = sdfVisualizer.gridScale;
         var aButton = InputSystem.actions.FindAction("AButton");
-        aButton.performed += ctx => 
+        aButton.performed += ctx =>
         {
-            zoom += 0.1f;
-            sdfVisualizer.UpdateGridScale(initialGridScale * zoom); // Daha yüksek çözünürlük
-            rotorHoldPoint.localScale = initialDrillScale * zoom; // Rotoru da ölçeklendir
+            Recenter();
         };
 
         var bButton = InputSystem.actions.FindAction("BButton");
         bButton.performed += ctx =>
         {
-            Recenter();
+            sdfVisualizer.ResetVolume();
+            zoom = 1f;
+            ApplyZoom();
+
         };
+
+        rightAxis = InputSystem.actions.FindAction("RightControlAxis");
+
     }
 
     public void Recenter()
     {
-    
+
         if (_xrOrigin == null || _targetAnchor == null) return;
 
         // XROrigin'i hedefe ýþýnla ama kafanýn (Camera) merkezden kayýklýðýný hesaba kat
@@ -47,5 +53,32 @@ public class GameManager : MonoBehaviour
         _xrOrigin.MatchOriginUpCameraForward(_targetAnchor.up, _targetAnchor.forward);
 
         Debug.Log("Kamera hedef noktaya hizalandý.");
+    }
+
+    private void Update()
+    {
+        if (Input.GetKeyDown(KeyCode.Escape))
+        {
+            Application.Quit();
+        }
+
+        Vector2 input = rightAxis.ReadValue<Vector2>();
+
+        if (input.y > 0.1f)
+        {
+            zoom += 0.5f * Time.deltaTime;
+            ApplyZoom();
+        }
+        else if (input.y < -0.1f)
+        {
+            zoom = Mathf.Max(1f, zoom - 0.5f * Time.deltaTime);
+            ApplyZoom();
+        }
+    }
+
+    void ApplyZoom()
+    {
+        sdfVisualizer.UpdateGridScale(initialGridScale * zoom);
+        rotorHoldPoint.localScale = initialDrillScale * zoom;
     }
 }

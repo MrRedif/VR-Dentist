@@ -1,3 +1,4 @@
+#if UNITY_EDITOR
 using UnityEngine;
 using UnityEditor;
 
@@ -64,3 +65,4 @@ public class Texture3DAssetCreator : EditorWindow
         Debug.Log("3D Texture baþarýyla kaydedildi: " + path);
     }
 }
+#endif

@@ -173,10 +173,10 @@ namespace MarchingCubes
             // Haptic Kontrolü
             float force = matID switch
             {
-                1 => 1.0f, // Enamel serttir
-                2 => 0.7f, // Dentin biraz daha yumuþak
-                3 => 0.4f, // Pulpa (dikkat!)
-                _ => 0.1f  // Boþlukta hafif titreþim (isteðe baðlý)
+                1 => 1.0f, // Enamel
+                2 => 0.6f, // Dentin
+                3 => 0.3f, // Pulpa
+                _ => 0.1f  
             };
 
             ControllerHaptics.TriggerVibration(XRNode.RightHand, force, 0.05f);
@@ -189,7 +189,7 @@ namespace MarchingCubes
             }
 
             if (_debugText)
-                _debugText.text = $"Mat: {matID} | Pen: {penetration:F3}\nNormal: {normal}";
+                _debugText.text = $"Mat: {matID} | Pen: {penetration:F3}";
         }
 
         private void RenderFinalMesh()

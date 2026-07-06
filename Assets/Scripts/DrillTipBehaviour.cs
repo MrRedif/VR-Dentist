@@ -10,12 +10,15 @@ public class DrillTipBehaviour : MonoBehaviour
 
     Transform initialParent;
     Quaternion initialRotation;
+    Vector3 initialScale;
     Vector3 initialPosition;
+
     private void Awake()
     {
         initialParent = transform.parent;
         initialRotation = transform.localRotation;
         initialPosition = transform.localPosition;
+        initialScale = transform.localScale;
     }
 
     public void AttachToDrill(Transform drillTransform)
@@ -23,7 +26,6 @@ public class DrillTipBehaviour : MonoBehaviour
         transform.parent = drillTransform;
         transform.localPosition = Vector3.zero;
         transform.localRotation = Quaternion.identity;
-        transform.localScale = Vector3.one;
         isAttachedToDrill = true;
     }
 
@@ -32,7 +34,7 @@ public class DrillTipBehaviour : MonoBehaviour
         transform.parent = initialParent;
         transform.localPosition = initialPosition;
         transform.localRotation = initialRotation;
-        transform.localScale = Vector3.one;
+        transform.localScale = initialScale;
         isAttachedToDrill = false;
     }
 

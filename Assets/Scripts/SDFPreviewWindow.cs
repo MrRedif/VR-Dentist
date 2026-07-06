@@ -1,4 +1,4 @@
-using Unity.VisualScripting;
+#if UNITY_EDITOR
 using UnityEditor;
 using UnityEngine;
 
@@ -63,3 +63,4 @@ public class SDFPreviewWindow : EditorWindow
         EditorGUILayout.EndVertical();
     }
 }
+#endif
